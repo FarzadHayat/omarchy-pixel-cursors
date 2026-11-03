@@ -82,3 +82,7 @@ python3 tests/check.py
 ```
 
 See [CHANGELOG.md](CHANGELOG.md) for releases.
+
+## More for Omarchy
+
+See everything else I've built for Omarchy, each with a one-line install, at **[omarchy.farzadhayat.dev](https://omarchy.farzadhayat.dev)**.
