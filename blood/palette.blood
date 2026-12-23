@@ -1,0 +1,387 @@
+namespace omarchy_pixel_cursors_blood
+
+@derive(Copy, Eq)
+pub struct Rgba {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+@derive(Copy)
+pub struct RgbF {
+    pub r: f64,
+    pub g: f64,
+    pub b: f64,
+}
+
+pub struct ThemeColors {
+    pub mode: str,
+    pub accent: str,
+    pub background: str,
+    pub foreground: str,
+    pub red: str,
+    pub darker_background: Option<str>,
+    pub dark_background: Option<str>,
+    pub bright_foreground: Option<str>,
+    pub light_foreground: Option<str>,
+}
+
+pub struct Palette {
+    pub body: str,
+    pub rim: str,
+    pub sand: str,
+    pub head: str,
+    pub hi: str,
+    pub lo: str,
+    pub track: str,
+    pub danger: str,
+    pub danger_hi: str,
+    pub danger_lo: str,
+    pub shadow: f64,
+}
+
+@derive(Copy)
+pub struct PaletteRgba {
+    pub body: Rgba,
+    pub hi: Rgba,
+    pub lo: Rgba,
+    pub sand: Rgba,
+    pub track: Rgba,
+    pub head: Rgba,
+    pub danger: Rgba,
+    pub danger_hi: Rgba,
+    pub danger_lo: Rgba,
+    pub rim: Rgba,
+    pub shadow: Rgba,
+}
+
+pub fn fallback_colors() -> ThemeColors {
+    ThemeColors {
+        mode: "dark",
+        accent: "#7aa2f7",
+        background: "#1a1b26",
+        foreground: "#c0caf5",
+        red: "#f7768e",
+        darker_background: .None,
+        dark_background: .None,
+        bright_foreground: .None,
+        light_foreground: .None,
+    }
+}
+
+priv fn hex_nibble(b: u8) -> u8 {
+    if b >= '0' && b <= '9' {
+        b - '0'
+    } else if b >= 'a' && b <= 'f' {
+        b - 'a' + 10
+    } else if b >= 'A' && b <= 'F' {
+        b - 'A' + 10
+    } else {
+        0
+    }
+}
+
+priv fn hex_byte(hi: u8, lo: u8) -> u8 {
+    hex_nibble(hi) * 16 + hex_nibble(lo)
+}
+
+pub fn parse_rgb(hex_color: str) -> RgbF {
+    let s = hex_color.trim()
+    let start: u64 = if s.len() > 0 && s.byte(0) == '#' { 1 } else { 0 }
+    if s.len() < start + 6 {
+        return RgbF { r: 0.0, g: 0.0, b: 0.0 }
+    }
+    let r = hex_byte(s.byte(start), s.byte(start + 1)).to_f64() / 255.0
+    let g = hex_byte(s.byte(start + 2), s.byte(start + 3)).to_f64() / 255.0
+    let b = hex_byte(s.byte(start + 4), s.byte(start + 5)).to_f64() / 255.0
+    RgbF { r: r, g: g, b: b }
+}
+
+priv fn hex_digit(n: u8) -> u8 {
+    if n < 10 { '0' + n } else { 'a' + (n - 10) }
+}
+
+priv fn clamp01(v: f64) -> f64 {
+    if v < 0.0 {
+        0.0
+    } else if v > 1.0 {
+        1.0
+    } else {
+        v
+    }
+}
+
+priv fn round_u8(v: f64) -> u8 {
+    std.f64.round_ties_even(clamp01(v) * 255.0).to_u64().to_u8()
+}
+
+pub fn to_hex(c: RgbF) -> str {
+    let r = round_u8(c.r)
+    let g = round_u8(c.g)
+    let b = round_u8(c.b)
+    let buf = std.bytes.Bytes.with_capacity(7)
+    buf.push_byte('#')
+    buf.push_byte(hex_digit(r / 16))
+    buf.push_byte(hex_digit(r % 16))
+    buf.push_byte(hex_digit(g / 16))
+    buf.push_byte(hex_digit(g % 16))
+    buf.push_byte(hex_digit(b / 16))
+    buf.push_byte(hex_digit(b % 16))
+    buf.to_str() catch { std.Malformed { .. } => "#000000" }
+}
+
+pub fn mix_color(a: str, b: str, t: f64) -> str {
+    let ca = parse_rgb(a)
+    let cb = parse_rgb(b)
+    to_hex(RgbF {
+        r: ca.r + (cb.r - ca.r) * t,
+        g: ca.g + (cb.g - ca.g) * t,
+        b: ca.b + (cb.b - ca.b) * t,
+    })
+}
+
+priv fn lin_channel(v: f64) -> f64 {
+    if v <= 0.03928 {
+        v / 12.92
+    } else {
+        std.f64.pow((v + 0.055) / 1.055, 2.4)
+    }
+}
+
+pub fn luminance(hex_color: str) -> f64 {
+    let c = parse_rgb(hex_color)
+    0.2126 * lin_channel(c.r) + 0.7152 * lin_channel(c.g) + 0.0722 * lin_channel(c.b)
+}
+
+pub fn contrast(a: str, b: str) -> f64 {
+    let la = luminance(a)
+    let lb = luminance(b)
+    if la >= lb {
+        (la + 0.05) / (lb + 0.05)
+    } else {
+        (lb + 0.05) / (la + 0.05)
+    }
+}
+
+priv fn hls_v(m1: f64, m2: f64, hue_in: f64) -> f64 {
+    let hue = hue_in - std.f64.floor(hue_in)
+    if hue < 1.0 / 6.0 {
+        m1 + (m2 - m1) * hue * 6.0
+    } else if hue < 0.5 {
+        m2
+    } else if hue < 2.0 / 3.0 {
+        m1 + (m2 - m1) * (2.0 / 3.0 - hue) * 6.0
+    } else {
+        m1
+    }
+}
+
+pub fn saturate(hex_color: str, amount: f64) -> str {
+    let c = parse_rgb(hex_color)
+    let maxc = std.f64.max(c.r, std.f64.max(c.g, c.b))
+    let minc = std.f64.min(c.r, std.f64.min(c.g, c.b))
+    let sumc = maxc + minc
+    let rangec = maxc - minc
+    let l = sumc / 2.0
+    if minc == maxc {
+        return to_hex(RgbF { r: l, g: l, b: l })
+    }
+    let s = if l <= 0.5 {
+        rangec / sumc
+    } else {
+        rangec / (2.0 - maxc - minc)
+    }
+    let rc = (maxc - c.r) / rangec
+    let gc = (maxc - c.g) / rangec
+    let bc = (maxc - c.b) / rangec
+    let h_raw = if c.r == maxc {
+        bc - gc
+    } else if c.g == maxc {
+        2.0 + rc - bc
+    } else {
+        4.0 + gc - rc
+    }
+    let h = (h_raw / 6.0) - std.f64.floor(h_raw / 6.0)
+    let ns = std.f64.min(1.0, s * amount)
+    let m2 = if l <= 0.5 {
+        l * (1.0 + ns)
+    } else {
+        l + ns - (l * ns)
+    }
+    let m1 = 2.0 * l - m2
+    to_hex(RgbF {
+        r: hls_v(m1, m2, h + 1.0 / 3.0),
+        g: hls_v(m1, m2, h),
+        b: hls_v(m1, m2, h - 1.0 / 3.0),
+    })
+}
+
+pub fn build_palette(colors: ThemeColors, style: str, body_override: Option<str>, rim_override: Option<str>) -> Palette {
+    let accent = colors.accent.clone()
+    let mut_dark = colors.darker_background.clone() ?? (colors.dark_background.clone() ?? colors.background.clone())
+    let mut_light = colors.bright_foreground.clone() ?? (colors.light_foreground.clone() ?? colors.foreground.clone())
+    let dark_base = if colors.mode == "light" { colors.foreground.clone() } else { mut_dark }
+    let light = if colors.mode == "light" { colors.background.clone() } else { mut_light }
+    let dark = if luminance(dark_base) > 0.02 { mix_color(dark_base, "#000000", 0.25) } else { dark_base }
+
+    let body0 = if style == "light" {
+        mix_color(light, "#ffffff", 0.5)
+    } else if style == "dark" {
+        mix_color(dark, "#ffffff", 0.15)
+    } else {
+        accent.clone()
+    }
+    let rim0 = if style == "light" {
+        dark
+    } else if style == "dark" {
+        mix_color(light, "#ffffff", 0.5)
+    } else {
+        if contrast(dark, body0) >= contrast(light, body0) { dark } else { light }
+    }
+
+    let body = body_override.clone() ?? body0
+    let rim = rim_override.clone() ?? rim0
+    let sand = if style == "accent" { body.clone() } else { accent }
+    let head = mix_color(sand, "#ffffff", if luminance(sand) < 0.5 { 0.45 } else { 0.7 })
+    let hi = mix_color(body, "#ffffff", 0.35)
+    let lo = mix_color(body, "#000000", 0.22)
+    let track = mix_color(body, rim, 0.6)
+    let danger0 = if colors.red.is_empty() { "#e05561" } else { colors.red.clone() }
+    let danger = if contrast(danger0, rim) < 2.4 {
+        let target = if luminance(rim) < 0.3 { "#ffffff" } else { "#000000" }
+        saturate(mix_color(danger0, target, 0.35), 1.2)
+    } else {
+        danger0
+    }
+    let danger_hi = mix_color(danger, "#ffffff", 0.22)
+    let danger_lo = mix_color(danger, "#000000", 0.12)
+    let shadow = if luminance(rim) < 0.2 { 0.5 } else { 0.35 }
+
+    Palette {
+        body: body,
+        rim: rim,
+        sand: sand,
+        head: head,
+        hi: hi,
+        lo: lo,
+        track: track,
+        danger: danger,
+        danger_hi: danger_hi,
+        danger_lo: danger_lo,
+        shadow: shadow,
+    }
+}
+
+priv fn hex_to_rgba(hex_color: str) -> Rgba {
+    let c = parse_rgb(hex_color)
+    Rgba {
+        r: round_u8(c.r),
+        g: round_u8(c.g),
+        b: round_u8(c.b),
+        a: 255,
+    }
+}
+
+pub fn palette_to_rgba(pal: Palette) -> PaletteRgba {
+    PaletteRgba {
+        body: hex_to_rgba(pal.body),
+        hi: hex_to_rgba(pal.hi),
+        lo: hex_to_rgba(pal.lo),
+        sand: hex_to_rgba(pal.sand),
+        track: hex_to_rgba(pal.track),
+        head: hex_to_rgba(pal.head),
+        danger: hex_to_rgba(pal.danger),
+        danger_hi: hex_to_rgba(pal.danger_hi),
+        danger_lo: hex_to_rgba(pal.danger_lo),
+        rim: hex_to_rgba(pal.rim),
+        shadow: Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: std.f64.round_ties_even(255.0 * pal.shadow * 0.8).to_u64().to_u8(),
+        },
+    }
+}
+
+priv fn unquote_toml(raw: str) -> Option<str> {
+    let s = raw.trim()
+    if s.len() >= 2 && s.byte(0) == '"' {
+        let i: u64 = 1
+        while i < s.len() {
+            if s.byte(i) == '"' {
+                return .Some(s[1..i].clone())
+            }
+            i += 1
+        }
+    }
+    if s.len() >= 2 && s.byte(0) == '\'' {
+        let i: u64 = 1
+        while i < s.len() {
+            if s.byte(i) == '\'' {
+                return .Some(s[1..i].clone())
+            }
+            i += 1
+        }
+    }
+    .None
+}
+
+pub fn parse_colors_toml(text: str) -> ThemeColors {
+    let res = fallback_colors()
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") || trimmed.starts_with("[") {
+            continue
+        }
+        let eq = trimmed.find("=") catch { NotFound => continue }
+        let key = trimmed[0..eq].trim()
+        let val_raw = trimmed[eq + 1..trimmed.len()]
+        let .Some(val) = unquote_toml(val_raw) else { continue }
+        if key == "mode" {
+            res.mode = val
+        } else if key == "accent" {
+            res.accent = val
+        } else if key == "background" {
+            res.background = val
+        } else if key == "foreground" {
+            res.foreground = val
+        } else if key == "red" {
+            res.red = val
+        } else if key == "darker_background" {
+            res.darker_background = .Some(val)
+        } else if key == "dark_background" {
+            res.dark_background = .Some(val)
+        } else if key == "bright_foreground" {
+            res.bright_foreground = .Some(val)
+        } else if key == "light_foreground" {
+            res.light_foreground = .Some(val)
+        }
+    }
+    res
+}
+
+pub fn load_colors(theme: Option<str>, home: str) -> (ThemeColors, Option<str>) needs { std.sys.Fs } {
+    let candidates: Vec<str> = []
+    if theme is .Some(t) {
+        candidates.push(t.clone())
+        candidates.push("$home/.config/omarchy/themes/$t")
+        candidates.push("$home/.local/share/omarchy/themes/$t")
+        candidates.push("/usr/share/omarchy/themes/$t")
+    } else {
+        candidates.push("$home/.local/state/omarchy/current/theme")
+        candidates.push("$home/.config/omarchy/current/theme")
+    }
+    for dir in candidates {
+        let path = "$dir/colors.toml"
+        let ok = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+        if ok {
+            let text = std.sys.Fs.read_text(path) catch {
+                std.sys.IoError { .. } => continue,
+                std.Malformed { .. } => continue,
+            }
+            return (parse_colors_toml(text), .Some(dir.clone()))
+        }
+    }
+    (fallback_colors(), .None)
+}

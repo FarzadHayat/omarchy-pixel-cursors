@@ -1,0 +1,5 @@
+Package {
+    name: "omarchy_pixel_cursors_blood"
+    version: "0.1.0"
+    entry: "omarchy_pixel_cursors_blood.main"
+}

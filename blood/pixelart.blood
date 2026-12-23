@@ -1,0 +1,1031 @@
+namespace omarchy_pixel_cursors_blood
+
+pub const N: u64 = 17
+pub const CANVAS: u64 = 18
+
+@derive(Copy)
+pub struct Grid {
+    pub px: [u8; 289],
+}
+
+@derive(Copy)
+pub struct FinishedGrid {
+    pub px: [u8; 324],
+}
+
+@derive(Copy)
+pub struct Placement {
+    pub scale: u64,
+    pub ox: u64,
+    pub oy: u64,
+    pub hx: u64,
+    pub hy: u64,
+}
+
+pub struct Cursor {
+    pub name: str,
+    pub hx: f64,
+    pub hy: f64,
+    pub frames: Vec<Grid>,
+    pub aliases: Vec<str>,
+    pub delays: Vec<u64>,
+}
+
+pub fn grid_empty() -> Grid {
+    Grid { px: ['.'; 289] }
+}
+
+pub fn grid_from_rows(rows: Vec<str>) -> Grid {
+    let g = grid_empty()
+    let y: u64 = 0
+    for row in rows {
+        if y >= N { break }
+        let x: u64 = 0
+        while x < row.len() && x < N {
+            let c = row.byte(x)
+            if c != '.' {
+                g.px[y * N + x] = c
+            }
+            x += 1
+        }
+        y += 1
+    }
+    g
+}
+
+pub fn grid_get(g: Grid, x: i64, y: i64) -> u8 {
+    if x >= 0 && x < 17 && y >= 0 && y < 17 {
+        g.px[y.to_u64() * N + x.to_u64()]
+    } else {
+        '.'
+    }
+}
+
+pub fn grid_put(mut g: Grid, x: i64, y: i64, c: u8) {
+    if x >= 0 && x < 17 && y >= 0 && y < 17 {
+        g.px[y.to_u64() * N + x.to_u64()] = c
+    }
+}
+
+pub fn grid_over(mut dst: Grid, other: Grid) {
+    for i in 0..289u64 {
+        if other.px[i] != '.' {
+            dst.px[i] = other.px[i]
+        }
+    }
+}
+
+pub fn grid_rot90(g: Grid) -> Grid {
+    let out = grid_empty()
+    for y in 0..N {
+        for x in 0..N {
+            let sx = y
+            let sy = N - 1 - x
+            out.px[y * N + x] = g.px[sy * N + sx]
+        }
+    }
+    out
+}
+
+pub fn grid_flip(g: Grid) -> Grid {
+    let out = grid_empty()
+    for y in 0..N {
+        for x in 0..N {
+            let sx = N - 1 - x
+            out.px[y * N + x] = g.px[y * N + sx]
+        }
+    }
+    out
+}
+
+pub fn grid_transpose(g: Grid) -> Grid {
+    let out = grid_empty()
+    for y in 0..N {
+        for x in 0..N {
+            out.px[y * N + x] = g.px[x * N + y]
+        }
+    }
+    out
+}
+
+pub fn grid_rotate(g: Grid, degrees: f64, scale: f64) -> Grid {
+    let rad = degrees * std.f64.PI / 180.0
+    let c = std.f64.cos(rad) / scale
+    let s = std.f64.sin(rad) / scale
+    let mid = 8.0
+    let offsets: [f64; 4] = [-0.375, -0.125, 0.125, 0.375]
+    let out = grid_empty()
+    for y in 0..N {
+        for x in 0..N {
+            let keys: [u8; 16] = [0; 16]
+            let counts: [u64; 16] = [0; 16]
+            let nkeys: u64 = 0
+            let total: u64 = 0
+            for oy_i in 0..4u64 {
+                let oy = offsets[oy_i]
+                for ox_i in 0..4u64 {
+                    let ox = offsets[ox_i]
+                    let dx = x.to_f64() + ox - mid
+                    let dy = y.to_f64() + oy - mid
+                    let sx = std.f64.round_ties_even(mid + dx * c + dy * s).to_i64()
+                    let sy = std.f64.round_ties_even(mid - dx * s + dy * c).to_i64()
+                    let key = grid_get(g, sx, sy)
+                    if key != '.' {
+                        total += 1
+                        let found = false
+                        for k in 0..nkeys {
+                            if keys[k] == key {
+                                counts[k] += 1
+                                found = true
+                                break
+                            }
+                        }
+                        if !found {
+                            keys[nkeys] = key
+                            counts[nkeys] = 1
+                            nkeys += 1
+                        }
+                    }
+                }
+            }
+            if total.to_f64() >= 0.3 * 16.0 {
+                let best_k: u8 = '.'
+                let best_n: u64 = 0
+                for k in 0..nkeys {
+                    if counts[k] > best_n {
+                        best_n = counts[k]
+                        best_k = keys[k]
+                    }
+                }
+                out.px[y * N + x] = best_k
+            }
+        }
+    }
+    out
+}
+
+priv fn is_solid(c: u8) -> bool {
+    c == '#' || c == 'r' || c == 's' || c == 't' || c == 'h'
+        || c == 'w' || c == 'd' || c == 'R' || c == 'D' || c == 'X'
+}
+
+pub fn finish(grid: Grid) -> FinishedGrid {
+    let g: [u8; 324] = ['.'; 324]
+    for y in 0..N {
+        for x in 0..N {
+            g[y * CANVAS + x] = grid.px[y * N + x]
+        }
+    }
+    let edge: [bool; 324] = [false; 324]
+    for y in 0..CANVAS {
+        for x in 0..CANVAS {
+            let idx = y * CANVAS + x
+            if g[idx] == '.' {
+                let mut_hit = false
+                if x + 1 < CANVAS {
+                    let nb = g[y * CANVAS + (x + 1)]
+                    if nb != '.' && nb != 'X' { mut_hit = true }
+                }
+                if x > 0 {
+                    let nb = g[y * CANVAS + (x - 1)]
+                    if nb != '.' && nb != 'X' { mut_hit = true }
+                }
+                if y + 1 < CANVAS {
+                    let nb = g[(y + 1) * CANVAS + x]
+                    if nb != '.' && nb != 'X' { mut_hit = true }
+                }
+                if y > 0 {
+                    let nb = g[(y - 1) * CANVAS + x]
+                    if nb != '.' && nb != 'X' { mut_hit = true }
+                }
+                if mut_hit {
+                    edge[idx] = true
+                }
+            }
+        }
+    }
+    for i in 0..324u64 {
+        if edge[i] {
+            g[i] = 'X'
+        }
+    }
+    let shaded = g
+    for y in 0..CANVAS {
+        for x in 0..CANVAS {
+            let idx = y * CANVAS + x
+            let c = g[idx]
+            if c == '#' || c == 'r' {
+                let hi: u8 = if c == '#' { 'w' } else { 'R' }
+                let lo: u8 = if c == '#' { 'd' } else { 'D' }
+                let left_edge = x > 0 && edge[y * CANVAS + (x - 1)]
+                let top_edge = y > 0 && edge[(y - 1) * CANVAS + x]
+                let right_edge = x + 1 < CANVAS && edge[y * CANVAS + (x + 1)]
+                let bot_edge = y + 1 < CANVAS && edge[(y + 1) * CANVAS + x]
+                if left_edge || (top_edge && !right_edge) {
+                    shaded[idx] = hi
+                } else if bot_edge {
+                    shaded[idx] = lo
+                }
+            }
+        }
+    }
+    for y in 1..CANVAS {
+        for x in 1..CANVAS {
+            let idx = y * CANVAS + x
+            if shaded[idx] == '.' && is_solid(shaded[(y - 1) * CANVAS + (x - 1)]) {
+                shaded[idx] = '%'
+            }
+        }
+    }
+    FinishedGrid { px: shaded }
+}
+
+pub fn hyprland_round(value: f64) -> u64 {
+    std.f64.floor(value + 0.5).to_u64()
+}
+
+pub fn placement(hx: f64, hy: f64, size: u64) -> Placement {
+    let scale0 = size / CANVAS
+    let scale = if scale0 < 1 { 1 } else { scale0 }
+    let room = if size > CANVAS * scale { size - CANVAS * scale } else { 0 }
+
+    let click_x = hyprland_round(hx / CANVAS.to_f64() * size.to_f64())
+    let scaled_x = hyprland_round(hx * scale.to_f64())
+    let ox0 = if click_x > scaled_x { click_x - scaled_x } else { 0 }
+    let ox = if ox0 > room { room } else { ox0 }
+
+    let click_y = hyprland_round(hy / CANVAS.to_f64() * size.to_f64())
+    let scaled_y = hyprland_round(hy * scale.to_f64())
+    let oy0 = if click_y > scaled_y { click_y - scaled_y } else { 0 }
+    let oy = if oy0 > room { room } else { oy0 }
+
+    Placement {
+        scale: scale,
+        ox: ox,
+        oy: oy,
+        hx: click_x,
+        hy: click_y,
+    }
+}
+
+priv fn cell_rgba(c: u8, pal: PaletteRgba) -> Rgba {
+    if c == '#' { pal.body }
+    else if c == 'w' { pal.hi }
+    else if c == 'd' { pal.lo }
+    else if c == 's' { pal.sand }
+    else if c == 't' { pal.track }
+    else if c == 'h' { pal.head }
+    else if c == 'r' { pal.danger }
+    else if c == 'R' { pal.danger_hi }
+    else if c == 'D' { pal.danger_lo }
+    else if c == 'X' { pal.rim }
+    else if c == '%' { pal.shadow }
+    else { Rgba { r: 0, g: 0, b: 0, a: 0 } }
+}
+
+priv fn push_chunk(mut out: std.bytes.Bytes, k0: u8, k1: u8, k2: u8, k3: u8, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    let kind_start = out.len()
+    out.push_byte(k0)
+    out.push_byte(k1)
+    out.push_byte(k2)
+    out.push_byte(k3)
+    out.push_bytes(data)
+    let crc = std.hash.crc32(out.view_of()[kind_start..out.len()])
+    out.push_u32_be(crc)
+}
+
+pub fn encode_png(
+    grid: FinishedGrid,
+    pal: PaletteRgba,
+    scale: u64,
+    size: u64,
+    ox: u64,
+    oy: u64,
+    mut scratch: std.compress.deflate.CompressScratch,
+    mut raw: std.bytes.Bytes,
+    mut compressed: Vec<u8>,
+    mut out: std.bytes.Bytes,
+) {
+    raw.clear()
+    let row_bytes = 1 + size * 4
+    let pad_right = size - ox - CANVAS * scale
+    let pad_bottom = size - oy - CANVAS * scale
+
+    // Top blank rows
+    for _ in 0..oy {
+        for _ in 0..row_bytes {
+            raw.push_byte(0)
+        }
+    }
+
+    // Art rows
+    let line = std.bytes.Bytes.with_capacity(row_bytes)
+    for y in 0..CANVAS {
+        line.clear()
+        line.push_byte(0)
+        for _ in 0..(ox * 4) {
+            line.push_byte(0)
+        }
+        for x in 0..CANVAS {
+            let px = cell_rgba(grid.px[y * CANVAS + x], pal)
+            for _ in 0..scale {
+                line.push_byte(px.r)
+                line.push_byte(px.g)
+                line.push_byte(px.b)
+                line.push_byte(px.a)
+            }
+        }
+        for _ in 0..(pad_right * 4) {
+            line.push_byte(0)
+        }
+        for _ in 0..scale {
+            raw.push_bytes(line)
+        }
+    }
+
+    // Bottom blank rows
+    for _ in 0..pad_bottom {
+        for _ in 0..row_bytes {
+            raw.push_byte(0)
+        }
+    }
+
+    // Deflate with zlib wrapper at level 6 (matching Python zlib.compress(..., 6))
+    compressed.clear()
+    scratch.reset()
+    let _ = std.compress.deflate.deflate_zlib_level_with_scratch_into(raw, 6, mut scratch, mut compressed)
+
+    // Assemble PNG
+    out.clear()
+    out.push_bytes([137, 80, 78, 71, 13, 10, 26, 10])
+
+    let ihdr = std.bytes.Bytes.with_capacity(13)
+    ihdr.push_u32_be(size.to_u32())
+    ihdr.push_u32_be(size.to_u32())
+    ihdr.push_byte(8)
+    ihdr.push_byte(6)
+    ihdr.push_byte(0)
+    ihdr.push_byte(0)
+    ihdr.push_byte(0)
+    push_chunk(mut out, 'I', 'H', 'D', 'R', ihdr)
+    push_chunk(mut out, 'I', 'D', 'A', 'T', compressed)
+    push_chunk(mut out, 'I', 'E', 'N', 'D', [])
+}
+
+// ── Art ───────────────────────────────────────────────────
+
+priv fn make_arrow() -> Grid {
+    let g = grid_empty()
+    for y in 0..17i64 {
+        for x in 0..17i64 {
+            let a = (x - 1).to_f64()
+            let b = (y - 1).to_f64()
+            let along = a + b
+            let across = std.f64.abs(a - b)
+            if a >= 0.0 && b >= 0.0 && across <= along * 0.4 + 1.0 && along <= 10.0 + across * 1.5 && along <= 14.0 {
+                grid_put(mut g, x, y, '#')
+            }
+        }
+    }
+    g
+}
+
+priv fn make_pointer() -> Grid {
+    grid_from_rows([
+        ".................",
+        ".....##..........",
+        ".....##..........",
+        ".....##..........",
+        ".....##..........",
+        ".....##.##.......",
+        ".....##.##.##....",
+        ".....##.##.##.#..",
+        "..##.##.##.##.#..",
+        "..##.##########..",
+        "..#############..",
+        "...############..",
+        "...###########...",
+        "....##########...",
+        ".....########....",
+    ])
+}
+
+priv fn make_grab() -> Grid {
+    grid_from_rows([
+        ".................",
+        "........##.......",
+        ".....##.##.##....",
+        ".....##.##.##....",
+        ".....##.##.##.#..",
+        ".....##.##.##.#..",
+        ".....##.##.##.#..",
+        "..#..##.##.##.#..",
+        "..##.##.##.##.#..",
+        "...############..",
+        "...############..",
+        "....###########..",
+        "....##########...",
+        ".....########....",
+    ])
+}
+
+priv fn make_grabbing() -> Grid {
+    grid_from_rows([
+        ".................",
+        ".................",
+        ".................",
+        ".................",
+        "....##.##.##.##..",
+        "....##X##X##X##..",
+        "...############..",
+        "...XXXXX#######..",
+        "..######X######..",
+        "...#####X######..",
+        "....##########...",
+        ".....########....",
+    ])
+}
+
+priv fn make_ibeam() -> Grid {
+    grid_from_rows([
+        ".................",
+        ".................",
+        "......##.##......",
+        "........#........",
+        "........#........",
+        "........#........",
+        "........#........",
+        "........#........",
+        ".......###.......",
+        "........#........",
+        "........#........",
+        "........#........",
+        "........#........",
+        "........#........",
+        "......##.##......",
+    ])
+}
+
+priv fn disk(cx: f64, cy: f64, r0: f64, r1: f64, c: u8) -> Grid {
+    let g = grid_empty()
+    for y in 0..17i64 {
+        for x in 0..17i64 {
+            let d = std.f64.hypot(x.to_f64() - cx, y.to_f64() - cy)
+            if d >= r0 && d <= r1 {
+                grid_put(mut g, x, y, c)
+            }
+        }
+    }
+    g
+}
+
+priv fn up_arrow_head(mut g: Grid, tip_x: i64, tip_y: i64, depth: i64, c: u8) {
+    for i in 0..depth {
+        let x = tip_x - i
+        while x <= tip_x + i {
+            grid_put(mut g, x, tip_y + i, c)
+            x += 1
+        }
+    }
+}
+
+priv fn double_arrow() -> Grid {
+    let g = grid_empty()
+    for x in 3..=13i64 {
+        grid_put(mut g, x, 8, '#')
+    }
+    let h = grid_empty()
+    up_arrow_head(mut h, 8, 1, 3, '#')
+    let left = grid_rot90(grid_rot90(grid_rot90(h)))
+    grid_over(mut g, left)
+    grid_over(mut g, grid_flip(left))
+    g
+}
+
+priv fn edge_arrow() -> Grid {
+    let g = grid_empty()
+    for x in 4..=12i64 {
+        grid_put(mut g, x, 1, '#')
+    }
+    up_arrow_head(mut g, 8, 4, 3, '#')
+    for y in 7..=15i64 {
+        grid_put(mut g, 8, y, '#')
+    }
+    g
+}
+
+priv fn diagonal_arrow() -> Grid {
+    let g = grid_empty()
+    let head = grid_empty()
+    for y in 0..17i64 {
+        for x in 0..17i64 {
+            let diff = x - y
+            if (diff == 0 || diff == 1) && x >= 4 && x <= 12 {
+                grid_put(mut g, x, y, '#')
+            }
+            if x >= 2 && x <= 6 && y >= 2 && y <= 6 && x + y <= 8 {
+                grid_put(mut head, x, y, '#')
+            }
+        }
+    }
+    grid_over(mut g, head)
+    grid_over(mut g, grid_rot90(grid_rot90(head)))
+    g
+}
+
+priv fn corner_arrow() -> Grid {
+    let g = grid_empty()
+    for y in 0..17i64 {
+        for x in 0..17i64 {
+            if (y == 1 && x >= 1 && x <= 7) || (x == 1 && y >= 1 && y <= 7) {
+                grid_put(mut g, x, y, '#')
+            }
+            if x >= 4 && x <= 8 && y >= 4 && y <= 8 && x + y <= 12 {
+                grid_put(mut g, x, y, '#')
+            }
+            let diff = x - y
+            if (diff == 0 || diff == 1) && x >= 8 && x <= 14 {
+                grid_put(mut g, x, y, '#')
+            }
+        }
+    }
+    g
+}
+
+priv fn split_arrow() -> Grid {
+    let g = grid_empty()
+    for y in 4..=12i64 {
+        grid_put(mut g, 7, y, '#')
+        grid_put(mut g, 9, y, '#')
+    }
+    for x in 3..=5i64 {
+        grid_put(mut g, x, 8, '#')
+    }
+    for x in 11..=13i64 {
+        grid_put(mut g, x, 8, '#')
+    }
+    let h = grid_empty()
+    up_arrow_head(mut h, 8, 0, 3, '#')
+    let left = grid_rot90(grid_rot90(grid_rot90(h)))
+    grid_over(mut g, left)
+    grid_over(mut g, grid_flip(left))
+    g
+}
+
+priv fn make_badge(rows: Vec<str>, c: u8, square: bool) -> Grid {
+    let g = grid_empty()
+    for y in 10..=16i64 {
+        for x in 10..=16i64 {
+            grid_put(mut g, x, y, c)
+        }
+    }
+    if !square {
+        grid_put(mut g, 10, 10, '.')
+        grid_put(mut g, 16, 10, '.')
+        grid_put(mut g, 10, 16, '.')
+        grid_put(mut g, 16, 16, '.')
+    }
+    let ry: i64 = 0
+    for row in rows {
+        let rx: u64 = 0
+        while rx < row.len() {
+            if row.byte(rx) == 'X' {
+                grid_put(mut g, 11 + rx.to_i64(), 11 + ry, 'X')
+            }
+            rx += 1
+        }
+        ry += 1
+    }
+    g
+}
+
+priv fn with_badge(arrow: Grid, b: Grid) -> Grid {
+    let g = arrow
+    for y in 9..17i64 {
+        for x in 9..17i64 {
+            grid_put(mut g, x, y, '.')
+        }
+    }
+    grid_over(mut g, b)
+    g
+}
+
+@derive(Copy)
+priv struct Pt {
+    pub x: i64,
+    pub y: i64,
+}
+
+priv fn i64_abs(v: i64) -> i64 {
+    if v < 0 { 0 - v } else { v }
+}
+
+priv fn hourglass(t: f64) -> Grid {
+    let top: Vec<Pt> = []
+    for y in 3..8i64 {
+        let half = 8 - y
+        let x = 8 - half
+        while x <= 8 + half {
+            top.push(Pt { x: x, y: y })
+            x += 1
+        }
+    }
+    let bottom: Vec<Pt> = []
+    for y in 9..14i64 {
+        let half = y - 8
+        let x = 8 - half
+        while x <= 8 + half {
+            bottom.push(Pt { x: x, y: y })
+            x += 1
+        }
+    }
+    let g = grid_empty()
+    for x in 2..=14i64 {
+        grid_put(mut g, x, 1, '#')
+        grid_put(mut g, x, 15, '#')
+    }
+    for p in top {
+        grid_put(mut g, p.x, p.y, 't')
+    }
+    for p in bottom {
+        grid_put(mut g, p.x, p.y, 't')
+    }
+    grid_put(mut g, 8, 8, 't')
+
+    let drained = std.f64.round_ties_even(top.len().to_f64() * t).to_u64()
+    top.sort_by { a, b =>
+        if a.y != b.y {
+            if a.y < b.y { .Less } else { .Greater }
+        } else {
+            let da = i64_abs(a.x - 8)
+            let db = i64_abs(b.x - 8)
+            if da < db { .Less } else if da > db { .Greater } else { .Equal }
+        }
+    }
+    bottom.sort_by { a, b =>
+        let ka = (13 - a.y).to_f64() + i64_abs(a.x - 8).to_f64() * 0.6
+        let kb = (13 - b.y).to_f64() + i64_abs(b.x - 8).to_f64() * 0.6
+        if ka < kb { .Less } else if ka > kb { .Greater } else { .Equal }
+    }
+    for i in drained..top.len() {
+        grid_put(mut g, top[i].x, top[i].y, 's')
+    }
+    for i in 0..drained {
+        grid_put(mut g, bottom[i].x, bottom[i].y, 's')
+    }
+    if drained > 0 && drained < top.len() {
+        grid_put(mut g, 8, 8, 'h')
+        grid_put(mut g, 8, 9 + (drained % 2).to_i64(), 'h')
+    }
+    g
+}
+
+priv fn ring_pts() -> [Pt; 16] {
+    [
+        Pt { x: 11, y: 10 }, Pt { x: 12, y: 10 }, Pt { x: 13, y: 10 }, Pt { x: 14, y: 10 },
+        Pt { x: 15, y: 11 }, Pt { x: 15, y: 12 }, Pt { x: 15, y: 13 }, Pt { x: 15, y: 14 },
+        Pt { x: 14, y: 15 }, Pt { x: 13, y: 15 }, Pt { x: 12, y: 15 }, Pt { x: 11, y: 15 },
+        Pt { x: 10, y: 14 }, Pt { x: 10, y: 13 }, Pt { x: 10, y: 12 }, Pt { x: 10, y: 11 },
+    ]
+}
+
+priv fn mini_spinner(step: u64) -> Grid {
+    let g = grid_empty()
+    for y in 10..=15i64 {
+        for x in 10..=15i64 {
+            grid_put(mut g, x, y, 't')
+        }
+    }
+    grid_put(mut g, 10, 10, '.')
+    grid_put(mut g, 15, 10, '.')
+    grid_put(mut g, 10, 15, '.')
+    grid_put(mut g, 15, 15, '.')
+    for y in 11..=14i64 {
+        for x in 11..=14i64 {
+            grid_put(mut g, x, y, 'X')
+        }
+    }
+    let ring = ring_pts()
+    let cols: [u8; 5] = ['h', 'h', 's', 's', 's']
+    for i in 0..5u64 {
+        let idx = (step + 16 - i) % 16
+        grid_put(mut g, ring[idx].x, ring[idx].y, cols[i])
+    }
+    g
+}
+
+priv fn make_pencil() -> Grid {
+    let g = grid_empty()
+    for y in 0..17i64 {
+        for x in 0..17i64 {
+            let s = x + y
+            if s >= 16 && s <= 18 {
+                if x >= 5 && x <= 14 && y >= 2 {
+                    grid_put(mut g, x, y, '#')
+                }
+                if x == 12 {
+                    grid_put(mut g, x, y, 'X')
+                }
+                if x >= 13 {
+                    grid_put(mut g, x, y, 'w')
+                }
+            }
+        }
+    }
+    grid_put(mut g, 3, 13, '#')
+    grid_put(mut g, 4, 12, '#')
+    grid_put(mut g, 3, 14, '#')
+    grid_put(mut g, 4, 13, '#')
+    grid_put(mut g, 5, 12, '#')
+    grid_put(mut g, 4, 11, '#')
+    grid_put(mut g, 2, 14, 'X')
+    g
+}
+
+priv fn make_dropper() -> Grid {
+    let g = grid_empty()
+    for y in 0..17i64 {
+        for x in 0..17i64 {
+            let along = x - y
+            let across = x + y - 16
+            let mut_c: u8 = '.'
+            if along >= -12 && along <= -9 && (across == 0 || across == 1) {
+                mut_c = 't'
+            } else if along >= -8 && along <= 1 && across >= -1 && across <= 1 {
+                mut_c = if along <= -3 { 's' } else { 't' }
+            } else if along >= 2 && along <= 3 && across >= -4 && across <= 4 {
+                mut_c = '#'
+            } else if along >= 5 && along <= 12 && across >= -3 && across <= 3 {
+                let extra = if along > 9 { along - 9 } else { 0 }
+                if i64_abs(across) + extra <= 4 {
+                    mut_c = 'r'
+                }
+            }
+            if mut_c != '.' {
+                grid_put(mut g, x, y, mut_c)
+            }
+        }
+    }
+    g
+}
+
+priv fn make_lens(plus: bool) -> Grid {
+    let g = disk(6.0, 6.0, 0.0, 4.6, '#')
+    for y in 9..=15i64 {
+        for x in 10..=15i64 {
+            let diff = x - y
+            if diff == 0 || diff == 1 {
+                grid_put(mut g, x, y, '#')
+            }
+        }
+    }
+    for x in 4..=8i64 {
+        grid_put(mut g, x, 6, 'X')
+    }
+    if plus {
+        for y in 4..=8i64 {
+            grid_put(mut g, 6, y, 'X')
+        }
+    }
+    g
+}
+
+priv fn make_center_arrow() -> Grid {
+    let g = grid_empty()
+    for y in 1..13i64 {
+        let half = (y - 1) / 2
+        let x = 8 - half
+        while x <= 8 + half {
+            grid_put(mut g, x, y, '#')
+            x += 1
+        }
+    }
+    for y in 10..17i64 {
+        for x in 0..17i64 {
+            if i64_abs(x - 8) <= (y - 10) * 2 {
+                grid_put(mut g, x, y, '.')
+            }
+        }
+    }
+    g
+}
+
+priv fn static_cursor(name: str, hx: f64, hy: f64, frame: Grid, aliases: Vec<str>) -> Cursor {
+    Cursor {
+        name: name.clone(),
+        hx: hx,
+        hy: hy,
+        frames: [frame],
+        aliases: aliases.clone(),
+        delays: [0],
+    }
+}
+
+pub fn all_cursors() -> Vec<Cursor> {
+    let frames: u64 = 16
+    let delay: u64 = 70
+    let arrow = make_arrow()
+    let pointer = make_pointer()
+    let grab = make_grab()
+    let grabbing = make_grabbing()
+    let ibeam = make_ibeam()
+
+    let out: Vec<Cursor> = []
+    out.push(static_cursor("default", 1.0, 1.0, arrow,
+        ["left_ptr", "arrow", "top_left_arrow", "wayland-cursor", "x-cursor"]))
+    out.push(static_cursor("right_ptr", 15.4, 1.0, grid_flip(arrow),
+        ["draft_large", "draft_small", "right-arrow"]))
+    out.push(static_cursor("center_ptr", 8.2, 1.0, make_center_arrow(), []))
+    out.push(static_cursor("pointer", 6.0, 1.0, pointer,
+        ["hand2", "hand", "pointing_hand", "9d800788f1b08800ae810202380a0822",
+         "e29285e634086352946a0e7090d73106"]))
+    out.push(static_cursor("grab", 8.2, 8.2, grab,
+        ["openhand", "hand1", "5aca4d189052212118709018842178c0"]))
+    out.push(static_cursor("grabbing", 8.2, 8.2, grabbing,
+        ["closedhand", "dnd-move", "dnd-none", "fcf21c00b30f7e3f83fe0dfd12e71cff"]))
+    out.push(static_cursor("text", 8.2, 8.2, ibeam, ["xterm", "ibeam"]))
+    out.push(static_cursor("vertical-text", 8.2, 8.2, grid_transpose(ibeam),
+        ["048008013003cff3c00c801001200000"]))
+
+    let cross = grid_empty()
+    for y in 0..17i64 {
+        for x in 0..17i64 {
+            if (x == 8 && ((y >= 1 && y <= 5) || (y >= 11 && y <= 15)))
+                || (y == 8 && ((x >= 1 && x <= 5) || (x >= 11 && x <= 15)))
+                || (x == 8 && y == 8) {
+                grid_put(mut cross, x, y, '#')
+            }
+        }
+    }
+    out.push(static_cursor("crosshair", 8.2, 8.2, cross,
+        ["cross", "tcross", "cross_reverse", "diamond_cross"]))
+
+    let plus = grid_empty()
+    for y in 0..17i64 {
+        for x in 0..17i64 {
+            if (x >= 7 && x <= 9 && y >= 3 && y <= 13)
+                || (y >= 7 && y <= 9 && x >= 3 && x <= 13) {
+                grid_put(mut plus, x, y, '#')
+            }
+        }
+    }
+    out.push(static_cursor("cell", 8.2, 8.2, plus, ["plus"]))
+
+    let target = disk(8.0, 8.0, 4.5, 5.6, '#')
+    grid_over(mut target, disk(8.0, 8.0, 0.0, 1.2, '#'))
+    out.push(static_cursor("dotbox", 8.2, 8.2, target,
+        ["target", "dot_box_mask", "draped_box", "icon"]))
+
+    let x_mark = grid_empty()
+    for y in 3..=13i64 {
+        for x in 3..=13i64 {
+            if i64_abs(x - y) <= 1 || i64_abs(x + y - 16) <= 1 {
+                grid_put(mut x_mark, x, y, '#')
+            }
+        }
+    }
+    out.push(static_cursor("X_cursor", 8.2, 8.2, x_mark, ["pirate", "kill"]))
+
+    let ew = double_arrow()
+    out.push(static_cursor("ew-resize", 8.2, 8.2, ew,
+        ["sb_h_double_arrow", "h_double_arrow", "size_hor", "left_right",
+         "14fef782d02440884392942c11205230", "028006030e0e7ebffc7f7070c0600140"]))
+    out.push(static_cursor("ns-resize", 8.2, 8.2, grid_transpose(ew),
+        ["sb_v_double_arrow", "v_double_arrow", "size_ver", "up_down",
+         "2870a09082c103050810ffdffffe0204", "00008160000006810000408080010102"]))
+
+    let diag = diagonal_arrow()
+    out.push(static_cursor("nwse-resize", 8.2, 8.2, diag,
+        ["bd_double_arrow", "size_fdiag", "c7088f0f3e6c8088236ef8e1e3e70000"]))
+    out.push(static_cursor("nesw-resize", 8.2, 8.2, grid_flip(diag),
+        ["fd_double_arrow", "size_bdiag", "fcf1c3c7cd4491d801f1e1c78f100000"]))
+
+    let edge = edge_arrow()
+    let edge1 = grid_rot90(edge)
+    let edge2 = grid_rot90(edge1)
+    let edge3 = grid_rot90(edge2)
+    out.push(static_cursor("n-resize", 8.2, 8.2, edge, ["top_side", "sb_up_arrow", "up_arrow"]))
+    out.push(static_cursor("e-resize", 8.2, 8.2, edge1, ["right_side", "sb_right_arrow", "right_arrow"]))
+    out.push(static_cursor("s-resize", 8.2, 8.2, edge2, ["bottom_side", "sb_down_arrow", "down_arrow"]))
+    out.push(static_cursor("w-resize", 8.2, 8.2, edge3, ["left_side", "sb_left_arrow", "left_arrow"]))
+
+    let corner = corner_arrow()
+    let corner1 = grid_rot90(corner)
+    let corner2 = grid_rot90(corner1)
+    let corner3 = grid_rot90(corner2)
+    out.push(static_cursor("nw-resize", 8.2, 8.2, corner, ["top_left_corner", "ul_angle"]))
+    out.push(static_cursor("ne-resize", 8.2, 8.2, corner1, ["top_right_corner", "ur_angle"]))
+    out.push(static_cursor("se-resize", 8.2, 8.2, corner2, ["bottom_right_corner", "lr_angle"]))
+    out.push(static_cursor("sw-resize", 8.2, 8.2, corner3, ["bottom_left_corner", "ll_angle"]))
+
+    let split = split_arrow()
+    out.push(static_cursor("col-resize", 8.2, 8.2, split, ["split_h"]))
+    out.push(static_cursor("row-resize", 8.2, 8.2, grid_transpose(split), ["split_v"]))
+
+    let move_g = grid_empty()
+    for i in 3..=13i64 {
+        grid_put(mut move_g, 8, i, '#')
+        grid_put(mut move_g, i, 8, '#')
+    }
+    let head = grid_empty()
+    up_arrow_head(mut head, 8, 1, 3, '#')
+    let head1 = grid_rot90(head)
+    let head2 = grid_rot90(head1)
+    let head3 = grid_rot90(head2)
+    grid_over(mut move_g, head)
+    grid_over(mut move_g, head1)
+    grid_over(mut move_g, head2)
+    grid_over(mut move_g, head3)
+    out.push(static_cursor("move", 8.2, 8.2, move_g,
+        ["fleur", "size_all", "all-resize", "pointer-move",
+         "4498f0e0c1937ffe01fd06f973665830", "9081237383d90e509aa00f00170e968f"]))
+
+    let scroll = disk(8.0, 8.0, 0.0, 1.2, '#')
+    grid_over(mut scroll, head)
+    grid_over(mut scroll, head1)
+    grid_over(mut scroll, head2)
+    grid_over(mut scroll, head3)
+    out.push(static_cursor("all-scroll", 8.2, 8.2, scroll, ["scroll"]))
+
+    // Animated wait (hourglass)
+    let wait_frames: Vec<Grid> = []
+    let wait_delays: Vec<u64> = []
+    for i in 0..frames {
+        wait_frames.push(hourglass(i.to_f64() / (frames - 1).to_f64()))
+        wait_delays.push(delay * 2)
+    }
+    let last_sand = wait_frames[wait_frames.len() - 1]
+    wait_frames.push(last_sand)
+    wait_delays.push(delay * 4)
+    let angle: u64 = 20
+    while angle < 180 {
+        let a_f = angle.to_f64()
+        let sc = 1.0 - 0.22 * std.f64.sin(a_f * std.f64.PI / 180.0)
+        wait_frames.push(grid_rotate(last_sand, a_f, sc))
+        wait_delays.push(delay / 2 + 5)
+        angle += 20
+    }
+    out.push(Cursor {
+        name: "wait",
+        hx: 8.2,
+        hy: 8.2,
+        frames: wait_frames,
+        aliases: ["watch", "clock"],
+        delays: wait_delays,
+    })
+
+    // Animated progress (arrow + mini spinner)
+    let prog_frames: Vec<Grid> = []
+    let prog_delays: Vec<u64> = []
+    for i in 0..16u64 {
+        prog_frames.push(with_badge(arrow, mini_spinner(i)))
+        prog_delays.push(delay)
+    }
+    out.push(Cursor {
+        name: "progress",
+        hx: 1.0,
+        hy: 1.0,
+        frames: prog_frames,
+        aliases: ["left_ptr_watch", "half-busy", "00000000000000020006000e7e9ffc3f",
+                  "08e8e1c95fe2fc01f976f1e063a24ccd", "3ecb610c1bf2410f44200f48c40d3599"],
+        delays: prog_delays,
+    })
+
+    out.push(static_cursor("help", 1.0, 1.0,
+        with_badge(arrow, make_badge([".XXX.", "X...X", "..XX.", ".....", "..X.."], '#', false)),
+        ["question_arrow", "whats_this", "left_ptr_help", "dnd-ask",
+         "d9ce0ab605698f320427677b458ad60b", "5c6cd98b3f3ebcb1f9c7f1c204630408"]))
+    out.push(static_cursor("copy", 1.0, 1.0,
+        with_badge(arrow, make_badge(["..X..", "..X..", "XXXXX", "..X..", "..X.."], '#', false)),
+        ["dnd-copy", "1081e37283d90000800003c07f3ef6bf", "6407b0e94181790501fd1e167b474872",
+         "08ffe1cb5fe6fc01f906f1c063814ccf"]))
+    out.push(static_cursor("alias", 1.0, 1.0,
+        with_badge(arrow, make_badge(["..XXX", "...XX", "..X.X", ".X...", "X...."], '#', false)),
+        ["dnd-link", "link", "3085a0e285430894940527032f8b26df", "640fb0e74195791501fd1ed57b41487f",
+         "a2a266d0498c3104214a47bd64ab0fc8", "0876e1c15ff2fc01f906f1c363074c0f"]))
+    out.push(static_cursor("context-menu", 1.0, 1.0,
+        with_badge(arrow, make_badge(["XXXXX", ".....", "XXXXX", ".....", "XXX.."], '#', true)),
+        []))
+    out.push(static_cursor("no-drop", 1.0, 1.0,
+        with_badge(arrow, make_badge(["....X", "...X.", "..X..", ".X...", "X...."], 'r', false)),
+        ["dnd_no_drop", "dnd-no-drop", "forbidden"]))
+
+    let nope = disk(8.0, 8.0, 4.6, 6.9, 'r')
+    for y in 0..17i64 {
+        for x in 3..=13i64 {
+            if i64_abs(x + y - 16) <= 1 {
+                grid_put(mut nope, x, y, 'r')
+            }
+        }
+    }
+    out.push(static_cursor("not-allowed", 8.2, 8.2, nope,
+        ["crossed_circle", "circle", "03b6e0fcb3499374a867c041f52298f0"]))
+
+    out.push(static_cursor("pencil", 2.0, 14.4, make_pencil(), ["draft"]))
+    out.push(static_cursor("color-picker", 2.0, 14.4, make_dropper(), []))
+    out.push(static_cursor("zoom-in", 6.2, 6.2, make_lens(true), ["zoom_in"]))
+    out.push(static_cursor("zoom-out", 6.2, 6.2, make_lens(false), ["zoom_out"]))
+
+    out
+}
